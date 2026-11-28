@@ -53,6 +53,11 @@ HELP_SWITCH = f"""{TOOL} {VERSION}: a Switch game you own, made into a homebrew 
   ADVANCED option of make and install:
       --long-log                     with --sd or --ftp: the port writes its detailed log from its first run (the file "debug"
                                      in its folder; much slower, and a large file. Delete "debug" to turn it off)
+      --layeredfs                    EXPERIMENTAL, no port: the game's code and files put on the card as they are, with a small
+                                     program, "<name> (direct)", that has kaiHEN's LayeredFS serve them in place of a game
+                                     installed on the console (the game itself if it is; else the one the homebrew menu was
+                                     started over, or another of the same kind) and starts it. The console runs the game
+                                     itself. Its saves go into that installed game's (copied to the card, read-only, first)
 
 On the card a port is its program, /switch/nx-relink/<name>.nro, and its folder at the card's root, /nx-relink/<name>/: the
 game's files, its saved data (save/), its log (log.txt) and, after a run that ended badly, crash.txt: the file to send with a
@@ -64,6 +69,11 @@ HELP_SWITCH2 = f"""{TOOL} {VERSION}: a game you own, from its NUP container or a
 
   {ME}                      the window (the same steps, with buttons)
   {ME} setup                what this needs, checked; the Python packages it lacks, installed
+  {ME} make <game.nsp> --layeredfs [--update <update.nsp>] [--keys <prod.keys>]
+                                     EXPERIMENTAL, a Switch game: no port (one of a Switch game doesn't work on a Switch 2
+                                     yet), only "<name> (direct)", which has the console run the game itself in place of an
+                                     installed Switch game (see --layeredfs below). The NSP is opened with your console's keys
+                                     (~/.switch/prod.keys by default)
   {ME} make <game.nup | folder>
                                      the port built: out/<name>-switch2.nro. The game's dump is a NUP container, or a folder of
                                      its loose files (exefs/ and romfs/; or base/ and updates/<version>/ with those in them).
@@ -119,6 +129,11 @@ HELP_SWITCH2 = f"""{TOOL} {VERSION}: a game you own, from its NUP container or a
                                      program: "all" leaves a game that loads its own no room for them
       --long-log                     with --sd or --ftp: the port writes its detailed log from its first run (the file "debug"
                                      in its folder; slower, and larger)
+      --layeredfs                    EXPERIMENTAL, no port: the game's code and files put on the card as they are, with a small
+                                     program, "<name> (direct)", that has kaiHEN's LayeredFS serve them in place of a game
+                                     installed on the console (the game itself if it is; else the one the homebrew menu was
+                                     started over, or another of the same kind) and starts it. The console runs the game
+                                     itself. Its saves go into that installed game's (copied to the card, read-only, first)
       --also <file.c>                a C source file of your own built into the port: code that runs in the game ("hooks"). It
                                      can be given more than once, and none needs to know of another: each names a function
                                      with NX2_HOOKS(fn), called once before the game starts, which may change which function
@@ -138,7 +153,7 @@ HELP = HELP_SWITCH if EDITION == 'switch' else HELP_SWITCH2 if EDITION == 'switc
     '\nIn this copy only:  make <game.nsp> --target switch | switch2 | both   (a Switch game on a Switch 2: not working yet for most),\n'
     '                    --install-target switch | switch2\n')
 
-PACKAGES = [('Cryptodome', 'pycryptodomex', 'opens the game\'s NSP with your keys', SWITCH),
+PACKAGES = [('Cryptodome', 'pycryptodomex', 'opens the game\'s NSP with your keys' + ('' if SWITCH else ' (a Switch game, --layeredfs only)'), True),
             ('lz4', 'lz4', 'unpacks the game\'s code (and the files of games whose RomFS is compressed)', True),
             ('zstandard', 'zstandard', 'opens a NUP container\'s files', SWITCH2),
             ('PIL', 'Pillow', 'makes a port\'s icon the size the homebrew menu shows, from a larger one or from any picture', True)]
@@ -322,15 +337,22 @@ def cmd_make(args):
     also = take(args, '--also', many=True) or []
     nro_only = flag(args, '--nro-only')
     no_romfs, long_log = flag(args, '--no-romfs') or nro_only, flag(args, '--long-log')
+    layered = flag(args, '--layeredfs')
     if len(args) != 1 or (sd and ftp):
         sys.exit(HELP)
     game = args[0]
+    if layered:
+        return make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs)
     if game.lower().endswith('.nup') or os.path.isdir(game):
         if not SWITCH2:
             sys.exit(f'{game} is a NUP container or a folder. {TOOL} takes a Switch game\'s NSP: that kind of dump is nx2-relink\'s.')
         return make_switch2(game, update, name, shown, sd, ftp, ttx, fmt, no_romfs, memory, whole, long_log, also)
     if not SWITCH:
-        sys.exit(f'{game}: {TOOL} takes a NUP container, or a folder of a game\'s loose files. A Switch game (NSP) is nx-relink\'s.')
+        # (a Switch game's NSP is taken by nx2-relink only with --layeredfs: a port of a Switch game for a Switch 2 (its shaders
+        # translated, the host's OpenGL in its driver's place) doesn't work for most games yet, and isn't in this tool)
+        sys.exit(f'{game}: {TOOL} makes ports of Switch 2 games (a NUP container, or a folder of a game\'s loose files). A Switch game\'s '
+                 'NSP is taken only with --layeredfs (EXPERIMENTAL: no port; the console runs the game itself in place of an installed '
+                 'Switch game, through kaiHEN\'s LayeredFS).')
     for path in [game, update, *aocs]:
         if path and not os.path.isfile(path):
             sys.exit(f'{path} isn\'t there.')
@@ -362,6 +384,45 @@ def cmd_make(args):
         phase(steps, steps, f'{name}: done. It is on the card: open it from the homebrew menu, started over a game')
     else:
         phase(steps, steps, f'{name}: done. To put it on a console\'s card:  {ME} install {name} --sd <drive>   (or --ftp <host>)')
+
+
+def make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs):
+    """EXPERIMENTAL (--layeredfs): no port. The game's code and files are put on the card as they are, with a small program that
+    has kaiHEN's LayeredFS serve them in place of a game installed on the console, and asks the system to start that game: the
+    console runs the game itself, its own graphics and all (tools/layered.py, layered/launcher.c).
+    Experimental because: it was tried with a few games only; it needs kaiHEN 20261128.1 or later (whose LayeredFS can replace a
+    game's code) and an exFAT card; the game runs with the installed game's permissions and memory (its main.npdm, which can't be
+    replaced), so a game that asks for more than that one has may not start; and its saves go into the installed game's saves.
+    A Switch game (NSP, opened with your console's keys) needs an installed Switch game to run in place of, a Switch 2 game an
+    installed Switch 2 game. Never the default: without --layeredfs, make builds a port as it always has."""
+    two = game.lower().endswith('.nup') or os.path.isdir(game)
+    if not os.path.exists(game):
+        sys.exit(f'{game} isn\'t there.')
+    if aocs:
+        print('NOTE: DLC (--aoc) isn\'t given to a game run through LayeredFS: only its code and its own files are. Left out.')
+        aocs = []
+    if not two and not (keys or default_keys()):
+        sys.exit('A Switch game\'s NSP is opened with your console\'s keys: prod.keys at ~/.switch/prod.keys, or given with --keys.')
+    name = slug(name or title_of(game))
+    work = f'{ROOT}/build/{name}_nsp'
+    steps = 4 if (sd or ftp) else 3
+    phase(1, steps, f'{name}: the game\'s code{"" if no_romfs else " and files"}, from its dump')
+    if two:
+        need([FOR_2, 'zstandard', 'lz4'])
+        run([PY, f'{ROOT}/tools/game2.py', 'port', game, work] + (['--update', update] if update else []))
+    else:
+        need(['every game'])
+        run([PY, f'{ROOT}/tools/nsp.py', game, work] + ([] if no_romfs else ['--romfs']) + (['--update', update] if update else []) +
+            [x for a in aocs for x in ('--aoc', a)] + (['--keys', keys] if keys else []))
+    phase(2, steps, f'{name}: the program that puts it in an installed game\'s place (kaiHEN LayeredFS)')
+    run([PY, f'{ROOT}/tools/layered.py', 'make', name])
+    if sd or ftp:
+        phase(3, steps, f'{name}: put on the card')
+        run([PY, f'{ROOT}/tools/layered.py', 'install', name] + (['--sd', sd] if sd else ['--ftp', ftp]) + (['--ttx', ttx] if ttx else []) +
+            ([] if no_romfs else ['--romfs']))
+        phase(steps, steps, f'{name}: done. Open "{name} (direct)" from the homebrew menu (the folder "nx2-relink")')
+    else:
+        phase(steps, steps, f'{name}: done. To put it on a card:  python tools/layered.py install {name} --sd <drive> --romfs')
 
 
 def advanced(memory, whole, also=()):
@@ -413,6 +474,15 @@ def make_switch2(game, update, name, shown, sd, ftp, ttx, fmt, no_romfs, memory=
 
 def cmd_install(args):
     name = next((a for a in args if not a.startswith('--')), None)
+    if name and (name.endswith('-direct') or '--layeredfs' in args):
+        base = name[:-len('-direct')] if name.endswith('-direct') else name
+        sd, ftp, ttx = take(args, '--sd'), take(args, '--ftp'), take(args, '--ttx')
+        no_romfs = flag(args, '--no-romfs') or flag(args, '--nro-only')
+        phase(1, 2, 'put on the card')
+        run([PY, f'{ROOT}/tools/layered.py', 'install', base] + (['--sd', sd] if sd else ['--ftp', ftp] if ftp else []) +
+            (['--ttx', ttx] if ttx else []) + ([] if no_romfs else ['--romfs']))
+        phase(2, 2, f'done. "{base} (direct)" is on the card')
+        return
     if EDITION != 'dev' and '--target' not in args:
         args += ['--target', EDITION]
     phase(1, 2, 'put on the card, and read back')
@@ -467,6 +537,20 @@ def cmd_identity(args):
         phase(2, 2, f'{name}: put on the card')
         for t in targets[-1:]:
             run([PY, f'{ROOT}/tools/install.py', name, '--target', t, '--no-romfs'] + (['--sd', sd] if sd else ['--ftp', ftp]))
+
+
+def built_direct():
+    """The programs of --layeredfs that are built: {<name>-direct: (title (direct), version, ['direct'])}."""
+    out = {}
+    for f in sorted(os.listdir(f'{ROOT}/out')) if os.path.isdir(f'{ROOT}/out') else []:
+        if not f.endswith('-direct.nro'):
+            continue
+        name = f[:-len('-direct.nro')]
+        info = {}
+        if os.path.isfile(f'{ROOT}/build/{name}_nsp/info.json'):
+            info = json.load(open(f'{ROOT}/build/{name}_nsp/info.json', encoding='utf-8'))
+        out[f'{name}-direct'] = ((info.get('title') or name) + ' (direct)', info.get('version') or '', ['direct'])
+    return out
 
 
 def built():

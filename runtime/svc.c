@@ -728,6 +728,10 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     u8 asked[0x100];
     const int asks_service = is_sm && cmd == 1, forced = asks_service && nx2_refuse[0] && listed(nx2_refuse, text);
     for (u32 k = 0; asks_service && k < 0x100; k++) asked[k] = m[k];
+    // (the long log: a request for a service, or one to the graphics driver's, said before it is sent as well as after: one that
+    // never comes back is then in the log. A Switch game's port started over a Switch game stopped in such a request, 2026-11-28.)
+    if (nx2_debug && !forced && (asks_service || starts(who, "nv")))
+        nx2_log("[ipc] sending: %s (handle %x) command %d%s%s\n", who, (u64)h, (s64)(s32)cmd, asks_service ? ", for " : "", asks_service ? text : "");
     const u32 rc = forced ? 0 : svcSendSyncRequest(h);
     if (forced) {  // (<folder>/refuse: as if sm: had said "not allowed")
         for (u32 k = 0; k < 0x100; k++) m[k] = 0;

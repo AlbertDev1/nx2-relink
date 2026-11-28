@@ -315,6 +315,16 @@ int main(int argc, char **argv) {
             FILE *own = fopen(NX2_F("ownapplet"), "rb");
             nx2_ownapplet = own != NULL;
             if (own) fclose(own);
+            // (<folder>/smprobe: which graphics services the console's sm: gives this process; that is all this run does. smprobe.c)
+            FILE *probe = fopen(NX2_F("smprobe"), "rb");
+            if (probe) {
+                void nx2_sm_probe(void);
+                fclose(probe);
+                nx2_sm_probe();
+                nx2_log_end();
+                heap_back();
+                return 0;
+            }
             // (<folder>/erpt: the console's error reports are looked at and copied to <folder>/reports/, and that is all this run
             // does; erpt.c)
             // (<folder>/control: the game's name, version and icon are asked of the console and written to the card, and that is

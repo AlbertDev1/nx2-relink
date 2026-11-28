@@ -219,7 +219,7 @@ static void pools_near(u64 address);
 enum { OP_END, OP_BLEND, OP_COLOR, OP_DEPTH_STENCIL, OP_POLYGON, OP_PROGRAM, OP_UNIFORMS, OP_ATTRIBS, OP_STREAMS, OP_VERTICES, OP_CLEAR_COLOR,
        OP_CLEAR_DEPTH_STENCIL, OP_DRAW_ARRAYS, OP_DRAW_ELEMENTS, OP_TARGETS, OP_SCISSOR, OP_VIEWPORT, OP_STENCIL_MASK, OP_STENCIL_REF,
        OP_STENCIL_VALUE_MASK, OP_TEXTURE, OP_COPY_TO_TEXTURE, OP_STORAGE, OP_UPDATE, OP_SHOW,
-       OP_CHANNEL_MASK, OP_POLYGON_OFFSET, OP_DEPTH_RANGE, OP_RENDER_ENABLE, OP_BLEND_COLOR, OP_CLEAR_TEXTURE };
+       OP_CHANNEL_MASK, OP_POLYGON_OFFSET, OP_DEPTH_RANGE, OP_RENDER_ENABLE, OP_BLEND_COLOR, OP_CLEAR_TEXTURE, OP_COPY_TEXTURE };
 // Each command buffer of the game's has its own stretch of words: the game records into several at once, from several threads,
 // and with one stretch for all of them (as this was) their commands ran into one another. A game's first pictures
 // had lists holding draws alone, the programs they were to be drawn with gone into another list (a Switch 2, 2026-11-23).
@@ -3054,6 +3054,44 @@ static void h_run(const u64 *c, u32 count) {
             glBlendColor(four[0], four[1], four[2], four[3]);
             break;
         }
+        case OP_COPY_TEXTURE: {  // a box of one texture copied into another (nvnCommandBufferCopyTextureToTexture)
+            const u32 from = (u32)*c++, from_where = (u32)*c++, to = (u32)*c++, to_where = (u32)*c++;
+            const s32 sx = (s32)*c++, sy = (s32)*c++, sw = (s32)*c++, sh = (s32)*c++;
+            const s32 dx = (s32)*c++, dy = (s32)*c++, dw = (s32)*c++, dh = (s32)*c++;
+            const u32 flags = (u32)*c++;
+            Texture *a = &textures[from], *b = &textures[to];
+            const int depth_kind = (a->format >= F_DEPTH16 && a->format <= F_DEPTH32F_STENCIL8) || (b->format >= F_DEPTH16 && b->format <= F_DEPTH32F_STENCIL8);
+            if (depth_kind || a->window || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) {
+                SAY(4, "[nvn] a copy of texture %u into texture %u isn't done: %s\n", (u64)from, (u64)to, depth_kind ? "depth" : a->window ? "from the window" : "an empty box");
+                break;
+            }
+            GLint was = 0, box[4] = {0};
+            const int last = fbo_last;
+            const GLboolean cut = glIsEnabled(GL_SCISSOR_TEST);
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &was);
+            glGetIntegerv(GL_SCISSOR_BOX, box);
+            GLint into = 0;
+            if (b->window) {
+                window_bind((u32)b->w, (u32)b->h, (int)(to_where >> 31) != (b->format == 56 || b->format == 55));
+                glGetIntegerv(GL_FRAMEBUFFER_BINDING, &into);
+            } else {
+                into = (GLint)fbo_for(1, &to, &to_where, NO_TEXTURE, 0);
+            }
+            const u32 out_of = fbo_for(1, &from, &from_where, NO_TEXTURE, 0);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, out_of);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (u32)into);
+            glDisable(GL_SCISSOR_TEST);
+            glBlitFramebuffer(sx, sy, sx + sw, sy + sh, dx, dy, dx + dw, dy + dh, GL_COLOR_BUFFER_BIT, (flags & 1) ? GL_LINEAR : GL_NEAREST);
+            const GLenum e = glGetError();
+            SAY(6, "[nvn] texture %u (%dx%d at %d,%d) copied into %s %u (%dx%d at %d,%d): OpenGL's error %x\n", (u64)from, (s64)sw, (s64)sh, (s64)sx, (s64)sy,
+                b->window ? "the window's texture" : "texture", (u64)to, (s64)dw, (s64)dh, (s64)dx, (s64)dy, (u64)e);
+            glScissor(box[0], box[1], box[2], box[3]);
+            if (cut) glEnable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_FRAMEBUFFER, (u32)was);
+            fbo_last = last;
+            if (framing) nx2_log("[frame] texture %u copied into texture %u\n", (u64)from, (u64)to);
+            break;
+        }
         case OP_CLEAR_TEXTURE: {  // a texture's level filled with a color, whatever the targets are
             const u32 texture = (u32)*c++, where = (u32)*c++, mask = (u32)*c++;
             const s32 x = (s32)*c++, y = (s32)*c++, w = (s32)*c++, h = (s32)*c++;
@@ -3527,6 +3565,16 @@ static u64 shader_key(const u8 *data, u32 size) {
 typedef struct {
     const u8 *data, *control;
 } ShaderData;
+static u64 program_set_shaders(Named *p, int count, const ShaderData *data);
+// nvnProgramSetShadersExt: the same, each shader's entry 24 bytes, the data and the control section and a word more. It was taken
+// for nvnProgramSetShaders, whose entries are 16: the first shader was read and the second's data was the third word, 0, so a
+// game that gives its programs so (a Switch game's port on a Switch 2, 2026-11-28) had none of them known and drew nothing.
+static u64 program_set_shaders_ext(Named *p, int count, const u64 *ext) {
+    ShaderData data[6] = {{0}};
+    if (count > 6) count = 6;
+    for (int k = 0; ext && k < count; k++) data[k].data = (const u8 *)ext[3 * k], data[k].control = (const u8 *)ext[3 * k + 1];
+    return program_set_shaders(p, count, ext ? data : NULL);
+}
 static u64 program_set_shaders(Named *p, int count, const ShaderData *data) {
     if (p->magic == NVN_MAGIC && p->id < PROGRAMS) {
         Program *g = &programs[p->id];
@@ -3559,7 +3607,12 @@ static u64 program_set_shaders(Named *p, int count, const ShaderData *data) {
             }
             memcpy(&size, ctl + 0x704, 4), memcpy(&head, d + 0x30, 4);
             const u32 stage = head >> 10 & 15;
-            if (size < 0x80 || size > (4u << 20) || (stage != 1 && stage != 5)) continue;
+            if (size < 0x80 || size > (4u << 20) || (stage != 1 && stage != 5)) {
+                // (a stage passed over: what it was, for a game whose programs end up with one shader unknown)
+                SAY(24, "[nvn] program %u, shader %d of %d passed over: its data's size %x, its header's first word %x (stage %u), control size %x\n",
+                    (u64)p->id, (s64)k, (s64)count, (u64)size, (u64)head, (u64)stage, (u64)(ctl ? *(const u32 *)(ctl + 0x708) : 0));
+                continue;
+            }
             g->key[stage == 5] = shader_key(d, size);
             g->raw[stage == 5] = d, g->raw_size[stage == 5] = size;
         }
@@ -4021,6 +4074,18 @@ static void command_copy_to_texture(Named *c, u64 buffer, const Named *texture, 
     put(OP_COPY_TO_TEXTURE), put(buffer), put(ti - 1), put(where);
     put((u64)(s64)r->x), put((u64)(s64)r->y), put((u64)(s64)r->z), put((u64)(s64)r->w), put((u64)(s64)r->h), put((u64)(s64)r->d);
 }
+// nvnCommandBufferCopyTextureToTexture: a box of one texture's level copied into another's, stretched if the two boxes differ
+// (flags bit 0: filtered). A game that draws its picture into a texture of its own and then copies it to the window's showed
+// nothing at all while this was left undone (a Switch game's port on a Switch 2, 2026-11-28).
+static void command_copy_texture(Named *c, const Named *src, const View *sv, const Region *sr, const Named *dst, const View *dv, const Region *dr, int flags) {
+    (void)c;
+    const u32 si = texture_index(src), di = texture_index(dst);
+    if (!si || !di || !sr || !dr) return;
+    put(OP_COPY_TEXTURE), put(si - 1), put(sv && sv->magic == NVN_MAGIC ? (u64)sv->level | (u64)sv->layer << 16 : 0);
+    put(di - 1), put(dv && dv->magic == NVN_MAGIC ? (u64)dv->level | (u64)dv->layer << 16 : 0);
+    put((u64)(s64)sr->x), put((u64)(s64)sr->y), put((u64)(s64)sr->w), put((u64)(s64)sr->h);
+    put((u64)(s64)dr->x), put((u64)(s64)dr->y), put((u64)(s64)dr->w), put((u64)(s64)dr->h), put((u64)(u32)flags);
+}
 static void command_clear_texture(Named *c, const Named *texture, const View *view, const Region *r, const float *color, u32 mask) {
     (void)c;
     u64 two[2];
@@ -4272,7 +4337,7 @@ static const struct {
     {"nvnDeviceGetCurrentTimestampInNanoseconds", clock_now}, {"nvnDeviceGetTimestampInNanoseconds", clock_now},
     {"nvnDeviceGetTexelFetchHandle", device_get_texture_handle}, {"nvnDeviceGetImageHandle", device_get_texture_handle},
     {"nvnSyncInitializeFromFencedGLSync", yes}, {"nvnSyncInitializeFromNvRmSyncNVX", yes},
-    {"nvnWindowAcquireTexture", window_acquire}, {"nvnProgramSetShadersExt", program_set_shaders},
+    {"nvnWindowAcquireTexture", window_acquire}, {"nvnProgramSetShadersExt", program_set_shaders_ext},
     {"nvnSamplerPoolRegisterSamplerBuilder", sampler_pool_register_builder},
     {"nvnPolygonStateSetFrontFace", polygon_front}, {"nvnVertexAttribStateSetStreamIndex", attrib_stream},
     {"nvnVertexStreamStateSetDivisor", stream_divisor},
@@ -4291,7 +4356,7 @@ static const struct {
     {"nvnPolygonStateSetPolygonOffsetEnables", polygon_offset_on}, {"nvnCommandBufferSetPolygonOffsetClamp", command_polygon_offset},
     {"nvnCommandBufferSetDepthRange", command_depth_range}, {"nvnCommandBufferSetRenderEnable", command_render_enable},
     {"nvnCommandBufferSetRenderEnableConditional", command_render_enable_if}, {"nvnCommandBufferSetBlendColor", command_blend_color},
-    {"nvnCommandBufferClearTexture", command_clear_texture}, {"nvnCommandBufferReportCounter", command_report_counter},
+    {"nvnCommandBufferClearTexture", command_clear_texture}, {"nvnCommandBufferCopyTextureToTexture", command_copy_texture}, {"nvnCommandBufferReportCounter", command_report_counter},
     {"nvnCommandBufferResetCounter", nothing}, {"nvnBlendStateSetBlendFunc", blend_func}, {"nvnColorStateSetDefaults", color_defaults},
     {"nvnColorStateSetBlendEnable", color_blend_enable}, {"nvnDepthStencilStateSetDefaults", ds_defaults}, {"nvnDepthStencilStateSetDepthFunc", ds_depth_func},
     {"nvnDepthStencilStateSetDepthTestEnable", ds_depth_test}, {"nvnDepthStencilStateSetDepthWriteEnable", ds_depth_write},

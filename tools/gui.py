@@ -29,7 +29,8 @@ from nxrelink import EDITION, MEMORY, SWITCH, SWITCH2, TOOL, VERSION  # noqa: E4
 DEV = EDITION == 'dev'
 ALL = ('All files', '*.*')
 NSP, NUP = ('Switch game (NSP)', '*.nsp'), ('Game dump (NUP)', '*.nup')
-GAMES = [('Game (NSP or NUP)', '*.nsp *.nup'), ALL] if DEV else [NSP if SWITCH else NUP, ALL]
+# (nx2-relink takes a Switch game's NSP too, but only for the experimental LayeredFS way: no port, the console runs the game)
+GAMES = [('Game (NSP or NUP)', '*.nsp *.nup'), ALL] if DEV else [NSP, ALL] if SWITCH else [('Game (NUP; or NSP, LayeredFS only)', '*.nup *.nsp'), NUP, NSP, ALL]
 PICTURES = [('Pictures', '*.jpg *.jpeg *.png *.bmp *.webp'), ALL]
 BG, CARD, INK, SOFT, LINE = '#F3F4F8', '#FFFFFF', '#1F2330', '#667085', '#E3E6EE'
 PRIMARY, PRIMARY_DARK, PRIMARY_SOFT = '#3F51B5', '#303F9F', '#E8EAF6'
@@ -133,12 +134,13 @@ class App:
         self.pages, self.tab_labels = {}, {}
         self.body = tk.Frame(root, bg=BG)
 
-        self.game, self.update, self.keys = tk.StringVar(), tk.StringVar(), tk.StringVar(value=(nx.default_keys() or '') if SWITCH else '')
+        self.game, self.update, self.keys = tk.StringVar(), tk.StringVar(), tk.StringVar(value=nx.default_keys() or '')
         self.name, self.title, self.version, self.icon = tk.StringVar(), tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.target = tk.StringVar(value=('both' if nx.has_switch2() else 'switch') if DEV else EDITION)
         self.where, self.sd, self.ftp = tk.StringVar(value='sd'), tk.StringVar(), tk.StringVar()
         self.fmt, self.install_target, self.romfs = tk.StringVar(value='auto'), tk.StringVar(value='switch2' if EDITION == 'switch2' else 'switch'), tk.BooleanVar(value=True)
         self.nro_only = tk.BooleanVar(value=False)
+        self.layered = tk.BooleanVar(value=False)  # (EXPERIMENTAL: the game run by the console in an installed game's place, kaiHEN LayeredFS)
         self.memory, self.whole, self.long_log = tk.StringVar(value=''), tk.StringVar(value='auto'), tk.BooleanVar(value=False)
         self.aocs = []
         self.also = []  # (sources of the user's own built into a port: the advanced page)
@@ -249,7 +251,7 @@ class App:
         c = self.card(page, n, 'The game', 'your own files; they don\'t leave this computer')
         row = tk.Frame(c, bg=CARD)
         row.pack(fill='x')
-        what = 'NSP or NUP' if DEV else 'NSP' if SWITCH else 'NUP'
+        what = 'NSP or NUP' if DEV else 'NSP' if SWITCH else 'NUP; or NSP for LayeredFS'
         ttk.Button(row, text=f'Choose the game ({what})...', style='Soft.TButton', command=self.pick_game).pack(side='left')
         if SWITCH2:
             # (a Switch 2 game dumped as loose files: a folder with base/ and updates/, or exefs/ and romfs/)
@@ -626,8 +628,9 @@ class App:
         self.start('mods', ['mods', 'set', port] + want + where + ['--mods', self.mods_dir.get()] + (['--again'] if self.mods_again.get() else []))
 
     def page_settings(self, page):
-        if SWITCH:
-            c = self.card(page, None, 'Your console\'s keys', 'prod.keys, to open your games; never shown or sent anywhere')
+        if SWITCH or SWITCH2:  # (nx2-relink: for a Switch game's NSP, run the LayeredFS way)
+            c = self.card(page, None, 'Your console\'s keys', 'prod.keys, to open your games; never shown or sent anywhere' if SWITCH else
+                          'prod.keys, only to open a Switch game\'s NSP (LayeredFS); never shown or sent anywhere')
             row = tk.Frame(c, bg=CARD)
             row.pack(fill='x')
             ttk.Entry(row, textvariable=self.keys).pack(side='left', fill='x', expand=True)
@@ -698,6 +701,16 @@ class App:
                           'change which function a table of the game\'s points to. runtime/nx2_hook.h says what such a file may use. A file is written for\n'
                           'one version of one game. They are kept with the port, and "Build again" builds them in again.',
                        soft=True, justify='left').pack(anchor='w', pady=(8, 0))
+        if SWITCH2:
+            c = self.card(page, None, 'EXPERIMENTAL: no port, the game run by the console itself (kaiHEN LayeredFS)')
+            ttk.Checkbutton(c, text='Build "<name> (direct)" instead of a port', variable=self.layered).pack(anchor='w')
+            self.label(c, 'The game\'s code and files go on the card as they are, with a small program. Opened from the homebrew menu, it puts them in the\n'
+                          'place of a game installed on the console (the game itself if it is installed; else the one the homebrew menu was started over,\n'
+                          'or another of the same kind: Switch or Switch 2) through kaiHEN\'s LayeredFS, and asks the console to start that game. The\n'
+                          'console then runs the game itself, its own graphics and all. Its saves go into that installed game\'s saves (which are copied\n'
+                          'to the card, read-only, the first time). Opened with B held, it only puts everything back. Needs kaiHEN 20261128.1 or later,\n'
+                          'and an exFAT card. The ports keep working as before: this is only used when it is ticked.',
+                       soft=True, justify='left').pack(anchor='w', pady=(8, 0))
         c = self.card(page, None, 'Detailed log')
         ttk.Checkbutton(c, text='When installing, turn on the port\'s detailed log (the file "debug" in its folder on the card)', variable=self.long_log).pack(anchor='w')
         self.label(c, 'The port then writes every call the game makes to log.txt: much slower, and a large file. Delete "debug" from the port\'s folder to turn it off.',
@@ -742,6 +755,7 @@ class App:
         self.memory.set('')
         self.whole.set('auto')
         self.long_log.set(False)
+        self.layered.set(False)
         self.clear_also()
 
     def pick_also(self):
@@ -899,8 +913,11 @@ class App:
         self.ports = nx.built()
         keep = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
+        if SWITCH2:
+            self.ports.update(nx.built_direct())
         for name, (title, version, targets) in self.ports.items():
-            self.tree.insert('', 'end', iid=name, values=(title, version) + ((' and '.join(TARGETS[t] for t in targets),) if DEV else ()))
+            shown = ' and '.join('direct (LayeredFS)' if t == 'direct' else TARGETS[t] for t in targets)
+            self.tree.insert('', 'end', iid=name, values=(title, version) + ((shown,) if DEV else ()))
         if keep and keep[0] in self.ports:
             self.tree.selection_set(keep[0])
         elif self.ports:
@@ -938,7 +955,15 @@ class App:
         if not game or not os.path.exists(game):
             messagebox.showwarning('No game', 'Choose the game first (step 1).')
             return None
-        if not DEV and is_switch2_game(game) != SWITCH2:
+        if EDITION == 'switch2' and not is_switch2_game(game):
+            # (a Switch game's NSP: nx2-relink runs it only the experimental LayeredFS way, never as a port)
+            if not self.layered.get():
+                if not messagebox.askyesno('A Switch game', 'A Switch game\'s NSP is run only the EXPERIMENTAL way, with kaiHEN\'s LayeredFS: no port; '
+                                           'the console runs the game itself in place of an installed Switch game, whose saves it then uses '
+                                           '(see Advanced). Use it for this game?'):
+                    return None
+                self.layered.set(True)
+        elif not DEV and is_switch2_game(game) != SWITCH2:
             messagebox.showwarning('Not this tool\'s kind of game',
                                    f'{TOOL} takes a NUP container, or a folder of a game\'s loose files. A Switch game (NSP) is nx-relink\'s.' if SWITCH2 else
                                    f'{TOOL} takes a Switch game\'s NSP. A NUP container or a folder is nx2-relink\'s.')
@@ -971,20 +996,24 @@ class App:
         for option, var in (('--title', self.title), ('--version', self.version), ('--icon', self.icon)):
             if var.get().strip():
                 args += [option, var.get().strip()]
-        if DEV and not two:
+        layered = SWITCH2 and self.layered.get()
+        if DEV and not two and not layered:
             args += ['--target', self.target.get()]
         if not self.romfs.get() or (two and install and self.nro_only.get()):
             args.append('--no-romfs')
-        extra = self.advanced_args(two)
-        if extra is None:
-            return
-        args += extra
+        if layered:
+            args.append('--layeredfs')
+        else:
+            extra = self.advanced_args(two)
+            if extra is None:
+                return
+            args += extra
         if install:
             card = self.card_args(two)
             if not card:
                 return
-            args += card + (['--install-target', self.install_target.get()] if DEV and not two else [])
-        self.start(('make2' if two else 'make') + ('+install' if install else ''), ['make'] + args)
+            args += card + (['--install-target', self.install_target.get()] if DEV and not two and not layered else [])
+        self.start(('make' if layered else 'make2' if two else 'make') + ('+install' if install else ''), ['make'] + args)
 
     def do_install(self, nro_only):
         chosen = self.tree.selection()
@@ -992,6 +1021,11 @@ class App:
             messagebox.showwarning('No port', 'No port is built yet: use "New port" first.')
             return
         name = chosen[0]
+        if self.ports[name][2] == ['direct']:
+            card = self.card_args(True)
+            if card:
+                self.start('install', ['install', name] + card + (['--no-romfs'] if nro_only else []))
+            return
         target = self.install_target.get() if DEV else EDITION
         if target not in self.ports[name][2]:
             if len(self.ports[name][2]) != 1:
@@ -1004,7 +1038,7 @@ class App:
         self.start('install', ['install', name] + card + ['--target', target] + (['--no-romfs'] if nro_only else []))
 
     def do_remake(self):
-        if not self.ports:
+        if not [n for n, p in self.ports.items() if p[2] != ['direct']]:
             messagebox.showwarning('No port', 'No port is built yet: use "New port" first.')
             return
         card = self.card_args(True)

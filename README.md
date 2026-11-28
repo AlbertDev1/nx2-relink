@@ -362,6 +362,48 @@ all of them kept whole (`auto` does this). One that does load some has only the 
 `sdk`, and those with thread-local storage), and the rest relinked, so that there is room for the ones it loads. A game with
 more modules than fit won't run this way, and its log says so.
 
+## Experimental: a game without a port (kaiHEN LayeredFS)
+
+> [!WARNING]
+> **Experimental, and off unless you ask for it.** Without `--layeredfs`, `make` builds a port exactly as described above. This
+> way was tried with a few games only. Use it at your own risk, and back up your saves first.
+
+`make ... --layeredfs` builds no port. The game's code and files go on the card as they are, with a small program,
+**"<name> (direct)"**, in the folder `nx2-relink` of the homebrew menu. Opened from there, it:
+
+1. puts back what an earlier start of any such program moved (one game is in another's place at a time);
+2. picks an installed game to run in place of: the game itself if it is installed (then its saves are its own); else the game
+   the homebrew menu was started over, if it is of the same kind; else another installed game of that kind;
+3. moves the game's code (`exefs/`) and files (`romfs.bin`) into `sdmc:/kaihen/contents/<that game>/` (renamed on the card,
+   not copied), setting aside any mods that game had there;
+4. the first time a game is used so, copies its saves to `sdmc:/nx2-relink/.donor-saves/`, read-only;
+5. asks the console to start that game. kaiHEN's LayeredFS gives it this game's code and files, and the console runs the game
+   itself: its own graphics driver and shaders, nothing translated.
+
+Opened with **B** held, the program only puts everything back. What it did is in `/nx2-relink/<name>/layered-log.txt`.
+
+| | A Switch 2 game (NUP or folder) | A Switch game (NSP) |
+|---|---|---|
+| Port (the default) | yes | no: not in this tool |
+| `--layeredfs` | yes, in place of an installed Switch 2 game | yes, in place of an installed Switch game (one with no Switch 2 Edition) |
+
+The program is always built for a Switch 2. A Switch game's NSP is opened with your console's keys (`~/.switch/prod.keys`, or
+`--keys`); its update can be given with `--update`; DLC isn't given to a game run this way.
+
+**What is experimental about it:**
+- It needs **kaiHEN 20261128.1 or later**, whose LayeredFS can replace a game's code, and an **exFAT** card (the game's files are
+  one file of several GB).
+- The game runs with the installed game's description (its `main.npdm`, which the console checks and can't be replaced): its
+  permissions, its memory for the system, its main thread. A game that asks for something that one doesn't have may not start.
+- **Saves:** the console knows the game as the installed one, so the game saves into that game's saves. They are copied to the
+  card first, read-only, but nothing more protects them. A game run in its own place keeps its own saves.
+- That the console starts the chosen game by itself, after the program asks, hasn't been tried on every setup: if it doesn't,
+  open that game from HOME yourself, without R.
+- While a game is in another's place, its port (if it has one) has no files: the two share `romfs.bin`. Open the program with B
+  held to put it back.
+
+In the window: **Advanced**, "Build "<name> (direct)" instead of a port". Choosing a Switch game's NSP offers to tick it.
+
 ## Known limits
 
 - **Few games tried.** A game may build and still not start: report it with its `crash.txt`.

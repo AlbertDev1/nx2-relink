@@ -380,7 +380,16 @@ more modules than fit won't run this way, and its log says so.
 5. asks the console to start that game. kaiHEN's LayeredFS gives it this game's code and files, and the console runs the game
    itself: its own graphics driver and shaders, nothing translated.
 
-Opened with **B** held, the program only puts everything back. What it did is in `/nx2-relink/<name>/layered-log.txt`.
+Opened with **B** held, the program only puts everything back.
+
+**If something goes wrong**, two files say where:
+
+| File | What it says |
+|---|---|
+| `/nx2-relink/<name>/layered-log.txt` | Written by the program each time it is opened, step by step: what it put back from an earlier start (or why it couldn't, and then it stops there); the installed titles it found, the one the homebrew menu was started over, and the one it chose (or that there is none of the right kind); the saves it copied; what it moved, or why it moved nothing (for example, the game's files in 2 GB parts instead of one `romfs.bin`); and what it asked the console to start, with the result. A log that ends early ends at the step where the program stopped |
+| `/kaihen/layeredfs/status.txt` | Written by kaiHEN when a game starts: whether LayeredFS is on, and the folder the last game's code and files were read from. It should name the folder of the game that was chosen |
+
+Send both with a report.
 
 | | A Switch 2 game (NUP or folder) | A Switch game (NSP) |
 |---|---|---|

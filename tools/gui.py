@@ -140,7 +140,9 @@ class App:
         self.where, self.sd, self.ftp = tk.StringVar(value='sd'), tk.StringVar(), tk.StringVar()
         self.fmt, self.install_target, self.romfs = tk.StringVar(value='auto'), tk.StringVar(value='switch2' if EDITION == 'switch2' else 'switch'), tk.BooleanVar(value=True)
         self.nro_only = tk.BooleanVar(value=False)
-        self.layered = tk.BooleanVar(value=False)  # (EXPERIMENTAL: the game run by the console in an installed game's place, kaiHEN LayeredFS)
+        # (EXPERIMENTAL: the game run by the console in an installed game's place, kaiHEN LayeredFS. Ticked in Advanced, it only lets the
+        # method be chosen: each build then asks which, the port being the default. A Switch game's NSP has that method alone.)
+        self.layered = tk.BooleanVar(value=False)
         self.memory, self.whole, self.long_log = tk.StringVar(value=''), tk.StringVar(value='auto'), tk.BooleanVar(value=False)
         self.aocs = []
         self.also = []  # (sources of the user's own built into a port: the advanced page)
@@ -703,13 +705,14 @@ class App:
                        soft=True, justify='left').pack(anchor='w', pady=(8, 0))
         if SWITCH2:
             c = self.card(page, None, 'EXPERIMENTAL: no port, the game run by the console itself (kaiHEN LayeredFS)')
-            ttk.Checkbutton(c, text='Build "<name> (direct)" instead of a port', variable=self.layered).pack(anchor='w')
+            ttk.Checkbutton(c, text='Allow this method: each build then asks which to use (a port stays the default). A Switch game\'s NSP needs it',
+                            variable=self.layered).pack(anchor='w')
             self.label(c, 'The game\'s code and files go on the card as they are, with a small program. Opened from the homebrew menu, it puts them in the\n'
                           'place of a game installed on the console (the game itself if it is installed; else the one the homebrew menu was started over,\n'
                           'or another of the same kind: Switch or Switch 2) through kaiHEN\'s LayeredFS, and asks the console to start that game. The\n'
                           'console then runs the game itself, its own graphics and all. Its saves go into that installed game\'s saves (which are copied\n'
                           'to the card, read-only, the first time). Opened with B held, it only puts everything back. Needs kaiHEN 20261128.1 or later,\n'
-                          'and an exFAT card. The ports keep working as before: this is only used when it is ticked.',
+                          'and an exFAT card. Ticking this changes nothing by itself: the method is asked for each build, and ports work as before.',
                        soft=True, justify='left').pack(anchor='w', pady=(8, 0))
         c = self.card(page, None, 'Detailed log')
         ttk.Checkbutton(c, text='When installing, turn on the port\'s detailed log (the file "debug" in its folder on the card)', variable=self.long_log).pack(anchor='w')
@@ -956,13 +959,12 @@ class App:
             messagebox.showwarning('No game', 'Choose the game first (step 1).')
             return None
         if EDITION == 'switch2' and not is_switch2_game(game):
-            # (a Switch game's NSP: nx2-relink runs it only the experimental LayeredFS way, never as a port)
+            # (a Switch game's NSP: nx2-relink runs it only the experimental LayeredFS way, never as a port; that way is allowed in Advanced)
             if not self.layered.get():
-                if not messagebox.askyesno('A Switch game', 'A Switch game\'s NSP is run only the EXPERIMENTAL way, with kaiHEN\'s LayeredFS: no port; '
-                                           'the console runs the game itself in place of an installed Switch game, whose saves it then uses '
-                                           '(see Advanced). Use it for this game?'):
-                    return None
-                self.layered.set(True)
+                messagebox.showwarning('A Switch game', 'A Switch game\'s NSP can only be run the EXPERIMENTAL way, with kaiHEN\'s LayeredFS (no port; '
+                                       'the console runs the game itself in place of an installed Switch game, whose saves it then uses).\n\n'
+                                       'Allow it in Advanced first, if you want to try it.')
+                return None
         elif not DEV and is_switch2_game(game) != SWITCH2:
             messagebox.showwarning('Not this tool\'s kind of game',
                                    f'{TOOL} takes a NUP container, or a folder of a game\'s loose files. A Switch game (NSP) is nx-relink\'s.' if SWITCH2 else
@@ -996,7 +998,15 @@ class App:
         for option, var in (('--title', self.title), ('--version', self.version), ('--icon', self.icon)):
             if var.get().strip():
                 args += [option, var.get().strip()]
-        layered = SWITCH2 and self.layered.get()
+        layered = False
+        if SWITCH2 and self.layered.get():
+            only = EDITION == 'switch2' and not two  # (a Switch game's NSP in nx2-relink: no port to choose)
+            method = 'layered' if only and messagebox.askokcancel(
+                'Method', 'This Switch game is built the EXPERIMENTAL way (kaiHEN LayeredFS): no port, "<name> (direct)", which runs the game '
+                          'in place of an installed Switch game and uses that game\'s saves. Go on?') else None if only else self.ask_method()
+            if method is None:
+                return
+            layered = method == 'layered'
         if DEV and not two and not layered:
             args += ['--target', self.target.get()]
         if not self.romfs.get() or (two and install and self.nro_only.get()):
@@ -1014,6 +1024,34 @@ class App:
                 return
             args += card + (['--install-target', self.install_target.get()] if DEV and not two and not layered else [])
         self.start(('make' if layered else 'make2' if two else 'make') + ('+install' if install else ''), ['make'] + args)
+
+    def ask_method(self):
+        """Which way a game is built, asked once the experimental way is allowed (Advanced): 'port' (the default), 'layered' or None."""
+        d = tk.Toplevel(self.root)
+        d.title('Method')
+        d.configure(bg=CARD, padx=18, pady=14)
+        d.transient(self.root)
+        d.resizable(False, False)
+        got = {'v': None}
+        tk.Label(d, text='How is this game to be built?', bg=CARD, fg=INK, font=(FONT, 11, 'bold')).pack(anchor='w')
+        tk.Label(d, bg=CARD, fg=INK, font=(FONT, 9), justify='left', wraplength=520,
+                 text='Port (default): the game relinked into a homebrew program, as always; its saves on the card.\n\n'
+                      'LayeredFS (EXPERIMENTAL): no port. "<name> (direct)" puts the game in place of a game installed on the console '
+                      'and starts it; the console runs the game itself. Its saves go into that installed game\'s. Needs kaiHEN 20261128.1 '
+                      'or later and an exFAT card.').pack(anchor='w', pady=(6, 12))
+        row = tk.Frame(d, bg=CARD)
+        row.pack(fill='x')
+
+        def pick(v):
+            got['v'] = v
+            d.destroy()
+        ttk.Button(row, text='Port (default)', style='Primary.TButton', command=lambda: pick('port')).pack(side='left')
+        ttk.Button(row, text='LayeredFS (experimental)', style='Soft.TButton', command=lambda: pick('layered')).pack(side='left', padx=10)
+        ttk.Button(row, text='Cancel', style='Text.TButton', command=lambda: pick(None)).pack(side='right')
+        d.protocol('WM_DELETE_WINDOW', lambda: pick(None))
+        d.grab_set()
+        self.root.wait_window(d)
+        return got['v']
 
     def do_install(self, nro_only):
         chosen = self.tree.selection()

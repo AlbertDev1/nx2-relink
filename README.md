@@ -411,7 +411,7 @@ The program is always built for a Switch 2. A Switch game's NSP is opened with y
 - While a game is in another's place, its port (if it has one) has no files: the two share `romfs.bin`. Open the program with B
   held to put it back.
 
-In the window: **Advanced**, "Build "<name> (direct)" instead of a port". Choosing a Switch game's NSP offers to tick it.
+In the window: tick it in **Advanced** to allow it; each build then asks the method (a port stays the default). A Switch game's NSP is built this way only, once it is allowed.
 
 ## Known limits
 

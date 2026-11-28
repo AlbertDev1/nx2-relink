@@ -1,6 +1,7 @@
 """A game started by the console itself, in place of a game installed on it, through kaiHEN's LayeredFS (an experiment): no port.
 
-  python tools/layered.py make <name>                          out/<name>-direct.nro, and build/<name>_lfs/exefs (the game's
+  python tools/layered.py make <name> [--title ..] [--version ..] [--author ..] [--icon <picture>]
+                                                               out/<name>-direct.nro, and build/<name>_lfs/exefs (the game's
                                                                code and stubs), from build/<name>_nsp (made by nxrelink.py make)
   python tools/layered.py install <name> --sd <drive> | --ftp <host[:port]> [--ttx <host>] [--romfs]
                                                                put on the card: /switch/nx2-relink/<name>-direct.nro and
@@ -45,8 +46,11 @@ def title_id_of(work, info):
     return struct.unpack_from('<Q', d, aci + 0x10)[0]
 
 
-def make(name):
+def make(name, shown=None):
+    """(What the homebrew menu shows: the game's own name, maker, version and icon, as its dump has them (an NSP always has them; a
+    NUP container of the newer kind too), or what is given; the port's own way, tools/build.py.)"""
     work, info = work_of(name)
+    shown = {k: v for k, v in (shown or {}).items() if v}
     kind = 2 if info.get('switch2') else 1
     title = title_id_of(work, info)
     d = open(f'{work}/exefs/main.npdm', 'rb').read()
@@ -70,13 +74,19 @@ def make(name):
     B.run([B.GCC, *B.ARCH, '-O2', '-Wall', *cflags, f'-DLFS_NAME="{name}"', f'-DLFS_TITLE=0x{title:016x}ull', f'-DLFS_KIND={kind}',
            f'{ROOT}/layered/launcher.c', '-o', elf, f'-specs={B.DKP}/libounce/switch.specs', f'-L{B.DKP}/libounce/lib', '-lnx'])
     nacp = f'{obj}/launcher.nacp'
-    shown = info.get('title') or name
-    B.run([f'{B.DKP}/tools/bin/nacptool', '--create', f'{shown} (direct)', 'nx2-relink (kaiHEN LayeredFS)', info.get('version') or '0.1', nacp])
-    icon = f'{work}/{info["icon"]}' if info.get('icon') else None
+    named = shown.get('title') or info.get('title') or name
+    maker = shown.get('author') or info.get('author')
+    author = f'{maker} (nx2-relink direct)' if maker else 'nx2-relink direct'
+    B.run([f'{B.DKP}/tools/bin/nacptool', '--create', f'{named} (direct)', author, shown.get('version') or info.get('version') or '0.1', nacp])
+    icon = shown.get('icon') or (f'{work}/{info["icon"]}' if info.get('icon') else None)
+    if icon and os.path.isfile(icon):  # (made the JPEG of 256 by 256 the homebrew menu shows, as a port's is: tools/icon.py)
+        import icon as icons
+        open(f'{obj}/icon.jpg', 'wb').write(icons.fit(icon))
+        icon = f'{obj}/icon.jpg'
     os.makedirs(f'{ROOT}/out', exist_ok=True)
     nro = f'{ROOT}/out/{name}-direct.nro'
     B.run([f'{B.DKP}/tools/bin/elf2nro', elf, nro, f'--nacp={nacp}'] + ([f'--icon={icon}'] if icon and os.path.isfile(icon) else []))
-    print(f'{nro}: {os.path.getsize(nro) >> 10} KB, "{shown} (direct)"; a {"Switch 2" if kind == 2 else "Switch"} game, {title:016x}')
+    print(f'{nro}: {os.path.getsize(nro) >> 10} KB, "{named} (direct)"{", with its icon" if icon and os.path.isfile(icon) else ""}; a {"Switch 2" if kind == 2 else "Switch"} game, {title:016x}')
     print(f'{lfs}: {len(have)} modules ({", ".join(have)}), {sum(os.path.getsize(f"{lfs}/{m}") for m in have) >> 20} MB; '
           f'{len(stubs)} stubs')
 
@@ -147,7 +157,8 @@ def main():
             return v
         return None
     if len(a) >= 2 and a[0] == 'make':
-        make(a[1])
+        shown = {k: opt(f'--{k}') for k in ('title', 'version', 'author', 'icon')}
+        make(a[1], shown)
     elif len(a) >= 2 and a[0] == 'install':
         sd, ftp, ttx = opt('--sd'), opt('--ftp'), opt('--ttx')
         romfs = '--romfs' in a

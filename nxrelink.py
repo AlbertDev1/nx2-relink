@@ -342,7 +342,7 @@ def cmd_make(args):
         sys.exit(HELP)
     game = args[0]
     if layered:
-        return make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs)
+        return make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs, shown)
     if game.lower().endswith('.nup') or os.path.isdir(game):
         if not SWITCH2:
             sys.exit(f'{game} is a NUP container or a folder. {TOOL} takes a Switch game\'s NSP: that kind of dump is nx2-relink\'s.')
@@ -386,7 +386,7 @@ def cmd_make(args):
         phase(steps, steps, f'{name}: done. To put it on a console\'s card:  {ME} install {name} --sd <drive>   (or --ftp <host>)')
 
 
-def make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs):
+def make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs, shown=()):
     """EXPERIMENTAL (--layeredfs): no port. The game's code and files are put on the card as they are, with a small program that
     has kaiHEN's LayeredFS serve them in place of a game installed on the console, and asks the system to start that game: the
     console runs the game itself, its own graphics and all (tools/layered.py, layered/launcher.c).
@@ -415,7 +415,7 @@ def make_layered(game, update, aocs, name, keys, sd, ftp, ttx, no_romfs):
         run([PY, f'{ROOT}/tools/nsp.py', game, work] + ([] if no_romfs else ['--romfs']) + (['--update', update] if update else []) +
             [x for a in aocs for x in ('--aoc', a)] + (['--keys', keys] if keys else []))
     phase(2, steps, f'{name}: the program that puts it in an installed game\'s place (kaiHEN LayeredFS)')
-    run([PY, f'{ROOT}/tools/layered.py', 'make', name])
+    run([PY, f'{ROOT}/tools/layered.py', 'make', name] + [x for k, v in shown if v for x in (k, v)])
     if sd or ftp:
         phase(3, steps, f'{name}: put on the card')
         run([PY, f'{ROOT}/tools/layered.py', 'install', name] + (['--sd', sd] if sd else ['--ftp', ftp]) + (['--ttx', ttx] if ttx else []) +
